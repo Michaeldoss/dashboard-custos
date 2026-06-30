@@ -27,7 +27,7 @@ AGENTES = {
     },
     "liz": {
         "nome": "Liz (So Revendo)",
-        "url": "https://liz-ia.onrender.com/api/usage-data",  # AJUSTAR para a URL real quando Liz estiver no ar
+        "url": "https://liz-sorevendo.onrender.com/api/usage-data",
     },
     # Adicionar novos agentes aqui:
     # "novo_agente": {
