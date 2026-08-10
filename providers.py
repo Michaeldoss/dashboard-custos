@@ -132,6 +132,15 @@ async def fetch_vercel() -> dict:
                     "endDate": hoje.isoformat(),
                 },
             )
+        if r.status_code == 404 and "costs_not_found" in r.text:
+            return {
+                "status": "online",
+                "tipo_coleta": "auto",
+                "hoje_usd": None, "ultimos_7d_usd": None,
+                "ultimos_30d_usd": 0.0,
+                "projecao_mensal_usd": 0.0,
+                "detalhe": {"nota": "Sem cobranças ainda (conta em Hobby). Some sozinho quando o upgrade pra Pro for concluído."},
+            }
         if r.status_code != 200:
             logger.warning("Vercel billing API status %s: %s", r.status_code, r.text[:300])
             return _vazio(status="erro")
