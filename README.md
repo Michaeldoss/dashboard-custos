@@ -10,7 +10,6 @@ Acesse em `/dashboard`. Dados brutos em `/api/infra` (infraestrutura) e
 
 | Fornecedor | Variáveis | Onde pegar |
 |---|---|---|
-| Anthropic | `ANTHROPIC_ADMIN_KEY` | console.anthropic.com → Settings → Admin API Keys (não é a key normal usada pelo Bruno) |
 | Vercel | `VERCEL_TOKEN`, `VERCEL_TEAM_ID` | vercel.com/account/tokens (token pessoal) + ID do team já usado no CRM |
 | Twilio | `TWILIO_ACCOUNT_SID`, `TWILIO_AUTH_TOKEN` | console.twilio.com → página inicial |
 | OpenAI | `OPENAI_ADMIN_KEY` | platform.openai.com/settings/organization/admin-keys |
@@ -20,6 +19,7 @@ Acesse em `/dashboard`. Dados brutos em `/api/infra` (infraestrutura) e
 
 | Fornecedor | Variável | Onde conferir |
 |---|---|---|
+| Anthropic | `ANTHROPIC_MANUAL_PROJECTED_USD` | platform.claude.com/cost → "Projeção mensal" (Admin API exige organização Team/Enterprise; conta individual da Doss não tem acesso — confirmado 10/08) |
 | Render | `RENDER_MANUAL_PROJECTED_USD` | dashboard.render.com → Billing → "Projected total for [mês]" |
 | Supabase (overage) | `SUPABASE_OVERAGE_MANUAL_USD` (base US$25 já vem fixa) | supabase.com/dashboard/org/_/billing |
 
