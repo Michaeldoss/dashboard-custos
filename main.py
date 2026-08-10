@@ -1,7 +1,8 @@
 """
-Dashboard Central de Custos — consolida Bruno, Liz e futuros agentes.
-Servico independente: nao tem banco proprio, so consulta os endpoints
-/api/usage-data de cada agente cadastrado em AGENTES e agrega o resultado.
+Dashboard Central de Custos — consolida agentes de IA (Bruno, Liz, ...)
+e infraestrutura (Vercel, Render, Supabase, Anthropic, Twilio, OpenAI,
+VPS, n8n, GitHub). Guarda historico diario em custos_infra (Supabase),
+ja separado por org_slug para quando existir mais de uma empresa.
 """
 
 from fastapi import FastAPI
@@ -9,11 +10,19 @@ from fastapi.responses import HTMLResponse
 import httpx
 import asyncio
 import logging
+import os
+from datetime import date
+
+from providers import PROVIDERS, USD_BRL
 
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger(__name__)
 
-app = FastAPI(title="Dashboard de Custos — Agentes IA")
+app = FastAPI(title="Dashboard de Custos — Doss Group")
+
+ORG_SLUG = os.getenv("ORG_SLUG", "doss")
+SUPABASE_URL = os.getenv("SUPABASE_URL", "").rstrip("/")
+SUPABASE_SERVICE_ROLE_KEY = os.getenv("SUPABASE_SERVICE_ROLE_KEY", "")
 
 # ---------------------------------------------------------------------------
 # CADASTRO DE AGENTES — adicionar uma linha aqui para cada novo agente.
@@ -52,6 +61,64 @@ async def _buscar_dados_agente(chave: str, info: dict) -> dict:
     except Exception as e:
         logger.warning(f"Agente '{chave}' offline ou inacessivel: {e}")
         return {chave: {"_status": "offline", "_nome": info["nome"], "_erro": str(e)}}
+
+
+async def _persistir_infra(fornecedor: str, resultado: dict) -> None:
+    if not SUPABASE_URL or not SUPABASE_SERVICE_ROLE_KEY:
+        return
+    if resultado.get("status") != "online":
+        return
+    try:
+        async with httpx.AsyncClient(timeout=10) as client:
+            await client.post(
+                f"{SUPABASE_URL}/rest/v1/custos_infra",
+                headers={
+                    "apikey": SUPABASE_SERVICE_ROLE_KEY,
+                    "Authorization": f"Bearer {SUPABASE_SERVICE_ROLE_KEY}",
+                    "Content-Type": "application/json",
+                    "Prefer": "resolution=merge-duplicates",
+                },
+                json={
+                    "org_slug": ORG_SLUG,
+                    "fornecedor": fornecedor,
+                    "tipo_coleta": resultado.get("tipo_coleta", "auto"),
+                    "data_referencia": date.today().isoformat(),
+                    "custo_hoje_usd": resultado.get("hoje_usd"),
+                    "custo_7d_usd": resultado.get("ultimos_7d_usd"),
+                    "custo_30d_usd": resultado.get("ultimos_30d_usd"),
+                    "projecao_mensal_usd": resultado.get("projecao_mensal_usd"),
+                    "detalhe": resultado.get("detalhe"),
+                },
+            )
+    except Exception as exc:
+        logger.warning("Falha ao persistir custo de %s: %s", fornecedor, exc)
+
+
+@app.get("/api/infra")
+async def infra():
+    """Busca custo de todos os fornecedores de infra em paralelo, salva
+    snapshot do dia no Supabase, e retorna consolidado em USD e BRL."""
+    chaves = list(PROVIDERS.keys())
+    resultados = await asyncio.gather(*[PROVIDERS[k][1]() for k in chaves])
+
+    dados = {}
+    total_projecao_usd = 0.0
+    for chave, (nome, _fn), resultado in zip(chaves, PROVIDERS.values(), resultados):
+        resultado["_nome"] = nome
+        dados[chave] = resultado
+        if resultado.get("projecao_mensal_usd"):
+            total_projecao_usd += resultado["projecao_mensal_usd"]
+        asyncio.create_task(_persistir_infra(chave, resultado))
+
+    return {
+        "org_slug": ORG_SLUG,
+        "fornecedores": dados,
+        "totais": {
+            "projecao_mensal_usd": round(total_projecao_usd, 2),
+            "projecao_mensal_brl": round(total_projecao_usd * USD_BRL, 2),
+            "usd_brl_usado": USD_BRL,
+        },
+    }
 
 
 @app.get("/")
@@ -198,6 +265,42 @@ DASHBOARD_HTML = """<!DOCTYPE html>
     gap: 16px;
   }
 
+  .section-title {
+    font-family: var(--font-display);
+    font-size: 14px;
+    text-transform: uppercase;
+    letter-spacing: 1px;
+    color: var(--muted);
+    margin: 32px 0 14px;
+  }
+
+  .infra-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+    gap: 12px;
+  }
+
+  .infra-card {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    padding: 16px;
+  }
+  .infra-header {
+    display: flex; justify-content: space-between; align-items: center;
+    margin-bottom: 10px;
+  }
+  .infra-nome { font-weight: 700; font-size: 13px; }
+  .badge-tipo {
+    font-size: 9px; text-transform: uppercase; letter-spacing: 0.5px;
+    padding: 2px 8px; border-radius: 100px; font-weight: 600;
+  }
+  .badge-auto { background: rgba(0,255,135,0.12); color: var(--green); border: 1px solid rgba(0,255,135,0.3); }
+  .badge-manual { background: rgba(255,214,10,0.12); color: var(--yellow); border: 1px solid rgba(255,214,10,0.3); }
+  .infra-valor { font-family: var(--font-display); font-size: 22px; font-weight: 800; }
+  .infra-valor-brl { font-size: 11px; color: var(--muted); margin-top: 2px; }
+  .infra-nota { font-size: 10px; color: var(--muted); margin-top: 8px; line-height: 1.4; }
+
   .agente-card {
     background: var(--surface);
     border: 1px solid var(--border);
@@ -276,7 +379,16 @@ DASHBOARD_HTML = """<!DOCTYPE html>
     <div class="loading"><div class="spinner"></div></div>
   </div>
 
+  <h2 class="section-title">Agentes de IA</h2>
   <div class="agentes-grid" id="agentes-grid">
+    <div class="loading"><div class="spinner"></div></div>
+  </div>
+
+  <h2 class="section-title">Infraestrutura (Doss Group)</h2>
+  <div class="totais-grid" id="infra-totais">
+    <div class="loading"><div class="spinner"></div></div>
+  </div>
+  <div class="infra-grid" id="infra-grid">
     <div class="loading"><div class="spinner"></div></div>
   </div>
 </div>
@@ -361,6 +473,55 @@ async function loadData() {
 
 loadData();
 setInterval(loadData, 60000);
+
+function fmtBRL(v) { return 'R$ ' + (v || 0).toFixed(2).replace('.', ','); }
+
+async function loadInfra() {
+  try {
+    const res = await fetch('/api/infra');
+    const d = await res.json();
+
+    document.getElementById('infra-totais').innerHTML = `
+      <div class="kpi-card">
+        <div class="kpi-label">Projeção mensal (infra, USD)</div>
+        <div class="kpi-value">${fmt(d.totais.projecao_mensal_usd)}</div>
+      </div>
+      <div class="kpi-card">
+        <div class="kpi-label">Projeção mensal (infra, BRL)</div>
+        <div class="kpi-value">${fmtBRL(d.totais.projecao_mensal_brl)}</div>
+      </div>
+    `;
+
+    let html = '';
+    for (const [chave, f] of Object.entries(d.fornecedores)) {
+      const configurado = f.status !== 'nao_configurado';
+      const badge = f.tipo_coleta === 'manual'
+        ? '<span class="badge-tipo badge-manual">Manual</span>'
+        : '<span class="badge-tipo badge-auto">Auto</span>';
+      const valorUsd = f.projecao_mensal_usd;
+      const valorBrl = valorUsd != null ? valorUsd * d.totais.usd_brl_usado : null;
+
+      html += `
+        <div class="infra-card">
+          <div class="infra-header">
+            <div class="infra-nome">${f._nome}</div>
+            ${badge}
+          </div>
+          ${configurado ? `
+            <div class="infra-valor">${valorUsd != null ? fmt(valorUsd).replace('.', ',').replace(/(\\d)(?=(\\d{3})+,)/g, '$1.').replace('$','$') : '—'}</div>
+            <div class="infra-valor-brl">${valorBrl != null ? fmtBRL(valorBrl) + '/mês (projeção)' : 'sem dado'}</div>
+            ${f.detalhe && f.detalhe.nota ? `<div class="infra-nota">${f.detalhe.nota}</div>` : ''}
+          ` : `<div class="infra-nota" style="color:var(--red)">Não configurado — falta variável de ambiente. Veja README.</div>`}
+        </div>
+      `;
+    }
+    document.getElementById('infra-grid').innerHTML = html;
+  } catch (e) {
+    console.error(e);
+  }
+}
+loadInfra();
+setInterval(loadInfra, 300000);
 </script>
 </body>
 </html>
