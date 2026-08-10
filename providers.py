@@ -46,30 +46,67 @@ def _projetar(usd_30d: float, dias_decorridos: int) -> float:
 
 
 # ---------------------------------------------------------------------------
-# ANTHROPIC — a Admin API (Usage & Cost) so existe pra organizacoes Team/
-# Enterprise. Conta individual (caso da Doss hoje) nao consegue gerar Admin
-# Key -- confirmado em 10/08, nao e falta de procurar no lugar certo, e
-# limitacao real da plataforma. Por isso: manual, igual Render e o overage
-# do Supabase. O valor "Projecao mensal" ja aparece pronto no Console
-# (platform.claude.com/cost) -- so copiar e colar 1x por semana/mes.
+# ANTHROPIC — Admin API (Usage & Cost), conta inteira (nao so um agente)
+# https://docs.claude.com/en/api/admin-api/usage-cost/get-cost-report
+# Precisa de uma Admin API Key (comeca com sk-ant-admin...), diferente da
+# chave normal usada pelo Bruno pra conversar. Confirmado 10/08: a conta
+# da Doss TEM acesso a essa tela (platform.claude.com/settings/admin-keys),
+# ao contrario do que pesquisa anterior sugeria.
 # ---------------------------------------------------------------------------
 async def fetch_anthropic() -> dict:
-    manual_usd = os.getenv("ANTHROPIC_MANUAL_PROJECTED_USD")
-    if manual_usd is None:
-        return _vazio(tipo_coleta="manual")
-    valor = float(manual_usd)
-    return {
-        "status": "online",
-        "tipo_coleta": "manual",
-        "hoje_usd": None,
-        "ultimos_7d_usd": None,
-        "ultimos_30d_usd": None,
-        "projecao_mensal_usd": round(valor, 2),
-        "detalhe": {
-            "nota": "Conta individual nao tem Admin API Key (so Team/Enterprise). Atualize "
-                    "ANTHROPIC_MANUAL_PROJECTED_USD olhando platform.claude.com/cost > Projeção mensal.",
-        },
-    }
+    key = os.getenv("ANTHROPIC_ADMIN_KEY", "")
+    if not key:
+        return _vazio()
+    try:
+        hoje = datetime.now(timezone.utc).date()
+        inicio_30d = hoje - timedelta(days=30)
+        async with httpx.AsyncClient(timeout=15) as client:
+            r = await client.get(
+                "https://api.anthropic.com/v1/organizations/cost_report",
+                headers={
+                    "x-api-key": key,
+                    "anthropic-version": "2023-06-01",
+                },
+                params={
+                    "starting_at": inicio_30d.isoformat() + "T00:00:00Z",
+                    "ending_at": hoje.isoformat() + "T23:59:59Z",
+                    "group_by[]": "description",
+                },
+            )
+        if r.status_code != 200:
+            logger.warning("Anthropic cost API status %s: %s", r.status_code, r.text[:300])
+            return _vazio(status="erro")
+
+        data = r.json()
+        total_30d = 0.0
+        total_7d = 0.0
+        total_hoje = 0.0
+        por_dia = {}
+        for bucket in data.get("data", []):
+            data_bucket = bucket.get("starting_at", "")[:10]
+            custo_bucket = sum(
+                float(item.get("amount", {}).get("value", 0) or 0)
+                for item in bucket.get("results", [])
+            )
+            por_dia[data_bucket] = por_dia.get(data_bucket, 0.0) + custo_bucket
+            total_30d += custo_bucket
+            if data_bucket == hoje.isoformat():
+                total_hoje += custo_bucket
+            if data_bucket >= (hoje - timedelta(days=7)).isoformat():
+                total_7d += custo_bucket
+
+        return {
+            "status": "online",
+            "tipo_coleta": "auto",
+            "hoje_usd": round(total_hoje, 4),
+            "ultimos_7d_usd": round(total_7d, 4),
+            "ultimos_30d_usd": round(total_30d, 4),
+            "projecao_mensal_usd": _projetar(total_7d, 7),
+            "detalhe": {"por_dia": por_dia},
+        }
+    except Exception as exc:
+        logger.exception("Erro Anthropic cost API: %s", exc)
+        return _vazio(status="erro")
 
 
 # ---------------------------------------------------------------------------
