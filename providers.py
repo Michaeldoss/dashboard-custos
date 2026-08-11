@@ -75,7 +75,7 @@ async def fetch_anthropic() -> dict:
             )
         if r.status_code != 200:
             logger.warning("Anthropic cost API status %s: %s", r.status_code, r.text[:300])
-            return _vazio(status="erro")
+            return {**_vazio(status="erro"), "detalhe": {"erro_http": r.status_code, "erro_body": r.text[:300]}}
 
         data = r.json()
         total_30d = 0.0
@@ -106,7 +106,7 @@ async def fetch_anthropic() -> dict:
         }
     except Exception as exc:
         logger.exception("Erro Anthropic cost API: %s", exc)
-        return _vazio(status="erro")
+        return {**_vazio(status="erro"), "detalhe": {"excecao": str(exc)[:300]}}
 
 
 # ---------------------------------------------------------------------------
