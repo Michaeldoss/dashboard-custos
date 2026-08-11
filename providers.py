@@ -128,8 +128,8 @@ async def fetch_vercel() -> dict:
                 headers={"Authorization": f"Bearer {token}"},
                 params={
                     "teamId": team_id,
-                    "startDate": inicio_mes.isoformat(),
-                    "endDate": hoje.isoformat(),
+                    "from": inicio_mes.isoformat(),
+                    "to": hoje.isoformat(),
                 },
             )
         if r.status_code == 404 and "costs_not_found" in r.text:
@@ -186,8 +186,8 @@ async def fetch_twilio() -> dict:
 
         registros_mes = r_mes.json().get("usage_records", [])
         registros_hoje = r_hoje.json().get("usage_records", []) if r_hoje.status_code == 200 else []
-        total_mes = sum(float(x.get("price", 0) or 0) for x in registros_mes) * -1  # price vem negativo
-        total_hoje = sum(float(x.get("price", 0) or 0) for x in registros_hoje) * -1
+        total_mes = round(sum(float(x.get("price", 0) or 0) for x in registros_mes) * -1, 4) + 0.0
+        total_hoje = round(sum(float(x.get("price", 0) or 0) for x in registros_hoje) * -1, 4) + 0.0
 
         hoje = datetime.now(timezone.utc).date()
         dias_decorridos = max(hoje.day, 1)
