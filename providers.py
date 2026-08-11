@@ -246,32 +246,57 @@ async def fetch_openai() -> dict:
     try:
         hoje = datetime.now(timezone.utc)
         inicio_30d = int((hoje - timedelta(days=30)).timestamp())
+        params = {"start_time": inicio_30d, "bucket_width": "1d", "limit": 31}
+
         async with httpx.AsyncClient(timeout=15) as client:
             r = await client.get(
                 "https://api.openai.com/v1/organization/costs",
                 headers={"Authorization": f"Bearer {key}"},
-                params={"start_time": inicio_30d, "bucket_width": "1d"},
+                params=params,
             )
         if r.status_code != 200:
             logger.warning("OpenAI costs API status %s: %s", r.status_code, r.text[:300])
-            return _vazio(status="erro")
+            return {**_vazio(status="erro"), "detalhe": {"erro_http": r.status_code, "erro_body": r.text[:300]}}
 
-        data = r.json()
         total_30d = 0.0
         total_hoje = 0.0
         total_7d = 0.0
         hoje_ts = hoje.date().isoformat()
         sete_dias_atras = (hoje - timedelta(days=7)).date().isoformat()
-        for bucket in data.get("data", []):
-            data_bucket = datetime.fromtimestamp(bucket.get("start_time", 0), tz=timezone.utc).date().isoformat()
-            custo_bucket = sum(
-                float(r.get("amount", {}).get("value", 0) or 0) for r in bucket.get("results", [])
-            )
-            total_30d += custo_bucket
-            if data_bucket == hoje_ts:
-                total_hoje += custo_bucket
-            if data_bucket >= sete_dias_atras:
-                total_7d += custo_bucket
+
+        def _acumular(payload):
+            nonlocal total_30d, total_hoje, total_7d
+            for bucket in payload.get("data", []):
+                data_bucket = datetime.fromtimestamp(bucket.get("start_time", 0), tz=timezone.utc).date().isoformat()
+                custo_bucket = sum(
+                    float(item.get("amount", {}).get("value", 0) or 0) for item in bucket.get("results", [])
+                )
+                total_30d += custo_bucket
+                if data_bucket == hoje_ts:
+                    total_hoje += custo_bucket
+                if data_bucket >= sete_dias_atras:
+                    total_7d += custo_bucket
+
+        data = r.json()
+        _acumular(data)
+        # Mesma paginacao que a Anthropic precisou -- sem isso, so pega os
+        # primeiros ~7 dias e o resto do periodo fica de fora do total.
+        pagina_atual = data
+        paginas_seguidas = 0
+        while pagina_atual.get("has_more") and paginas_seguidas < 10:
+            p2 = dict(params)
+            p2["page"] = pagina_atual["next_page"]
+            async with httpx.AsyncClient(timeout=15) as client:
+                r2 = await client.get(
+                    "https://api.openai.com/v1/organization/costs",
+                    headers={"Authorization": f"Bearer {key}"},
+                    params=p2,
+                )
+            if r2.status_code != 200:
+                break
+            pagina_atual = r2.json()
+            _acumular(pagina_atual)
+            paginas_seguidas += 1
 
         return {
             "status": "online",
@@ -284,7 +309,7 @@ async def fetch_openai() -> dict:
         }
     except Exception as exc:
         logger.exception("Erro OpenAI costs API: %s", exc)
-        return _vazio(status="erro")
+        return {**_vazio(status="erro"), "detalhe": {"excecao": str(exc)[:300]}}
 
 
 # ---------------------------------------------------------------------------
