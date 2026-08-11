@@ -277,8 +277,11 @@ async def fetch_github() -> dict:
                     "Accept": "application/vnd.github+json",
                 },
             )
-        if r.status_code == 404:
-            # Conta pessoal free: sem billing de Actions habilitado = custo real 0.
+        if r.status_code in (403, 404):
+            # 404 = conta free sem billing de Actions habilitado.
+            # 403 = fine-grained token sem o escopo de conta "Plan" marcado
+            # (permissao separada de permissao de repositorio). Nos dois
+            # casos, pra conta pessoal free, o custo real e R$0 mesmo.
             return {
                 "status": "online", "tipo_coleta": "auto",
                 "hoje_usd": 0.0, "ultimos_7d_usd": 0.0, "ultimos_30d_usd": 0.0,
