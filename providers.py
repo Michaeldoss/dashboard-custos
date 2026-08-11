@@ -389,9 +389,10 @@ async def fetch_supabase() -> dict:
 # Valor manual, atualizado 1x/mes olhando o painel de billing.
 # ---------------------------------------------------------------------------
 async def fetch_render() -> dict:
-    manual_usd = os.getenv("RENDER_MANUAL_PROJECTED_USD")
-    if manual_usd is None:
-        return _vazio(tipo_coleta="manual")
+    # Padrao baseado no "Projected total for August" visto no painel do
+    # Render em 10/08/2026. Sobrescreva via RENDER_MANUAL_PROJECTED_USD
+    # quando o valor do mes mudar -- Render nao tem API publica de fatura.
+    manual_usd = os.getenv("RENDER_MANUAL_PROJECTED_USD", "49.10")
     valor = float(manual_usd)
     return {
         "status": "online",
