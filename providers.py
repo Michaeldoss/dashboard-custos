@@ -85,7 +85,7 @@ async def fetch_anthropic() -> dict:
         for bucket in data.get("data", []):
             data_bucket = bucket.get("starting_at", "")[:10]
             custo_bucket = sum(
-                float(item.get("amount", {}).get("value", 0) or 0)
+                float(item.get("amount", 0) or 0)
                 for item in bucket.get("results", [])
             )
             por_dia[data_bucket] = por_dia.get(data_bucket, 0.0) + custo_bucket
