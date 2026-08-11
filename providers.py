@@ -82,18 +82,47 @@ async def fetch_anthropic() -> dict:
         total_7d = 0.0
         total_hoje = 0.0
         por_dia = {}
-        for bucket in data.get("data", []):
-            data_bucket = bucket.get("starting_at", "")[:10]
-            custo_bucket = sum(
-                float(item.get("amount", 0) or 0)
-                for item in bucket.get("results", [])
-            )
-            por_dia[data_bucket] = por_dia.get(data_bucket, 0.0) + custo_bucket
-            total_30d += custo_bucket
-            if data_bucket == hoje.isoformat():
-                total_hoje += custo_bucket
-            if data_bucket >= (hoje - timedelta(days=7)).isoformat():
-                total_7d += custo_bucket
+
+        def _acumular(payload):
+            nonlocal total_30d, total_7d, total_hoje
+            for bucket in payload.get("data", []):
+                data_bucket = bucket.get("starting_at", "")[:10]
+                # A API devolve "amount" em CENTAVOS (menor unidade de USD),
+                # nao em dolares -- confirmado na doc oficial ("reported as
+                # decimal strings in lowest units (cents)"). Sem dividir por
+                # 100 aqui, o total sai 100x maior que o real.
+                custo_bucket = sum(
+                    float(item.get("amount", 0) or 0) / 100
+                    for item in bucket.get("results", [])
+                )
+                por_dia[data_bucket] = por_dia.get(data_bucket, 0.0) + custo_bucket
+                total_30d += custo_bucket
+                if data_bucket == hoje.isoformat():
+                    total_hoje += custo_bucket
+                if data_bucket >= (hoje - timedelta(days=7)).isoformat():
+                    total_7d += custo_bucket
+
+        _acumular(data)
+        # A API pagina em blocos de ~7 dias -- segue next_page ate acabar.
+        pagina_atual = data
+        paginas_seguidas = 0
+        while pagina_atual.get("has_more") and paginas_seguidas < 10:
+            async with httpx.AsyncClient(timeout=15) as client:
+                r2 = await client.get(
+                    "https://api.anthropic.com/v1/organizations/cost_report",
+                    headers={"x-api-key": key, "anthropic-version": "2023-06-01"},
+                    params={
+                        "starting_at": inicio_30d.isoformat() + "T00:00:00Z",
+                        "ending_at": hoje.isoformat() + "T23:59:59Z",
+                        "group_by[]": "description",
+                        "page": pagina_atual["next_page"],
+                    },
+                )
+            if r2.status_code != 200:
+                break
+            pagina_atual = r2.json()
+            _acumular(pagina_atual)
+            paginas_seguidas += 1
 
         return {
             "status": "online",
